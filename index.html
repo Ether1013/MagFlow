@@ -902,18 +902,23 @@
 									</button>
 								)}
 							</div>
-                            {isEditMode && (
-								<div className="mt-20 p-8 border-t border-cocoa-200 flex items-center justify-between">
-									<button onClick={saveToLocal} className="flex items-center gap-2 text-cocoa-700 hover:text-gold-600 font-sans font-bold uppercase tracking-widest">
-										<Icon name="save" /> Export Database
-									</button>
-									<label className="flex items-center gap-2 text-cocoa-700 hover:text-gold-600 font-sans font-bold uppercase tracking-widest cursor-pointer">
-										<Icon name="book" /> Import JSON
-										<input type="file" className="hidden" onChange={importData} accept=".json" />
-									</label>
-								</div>
-							)}
-							{toast && (
+                            <div className="mt-20 p-8 border-t border-cocoa-200 flex items-center justify-between">
+                                {isEditMode ? (
+                                    <button onClick={saveToLocal} className="flex items-center gap-2 text-cocoa-700 hover:text-gold-600 font-sans font-bold uppercase tracking-widest">
+                                        <Icon name="save" /> Export Database
+                                    </button>
+                                ) : (
+                                    <div /> /* 非編輯模式時左側留空保持佈局 */
+                                )}
+                                
+                                {/* 匯入按鈕已移出 isEditMode 判斷，所有人可用 */}
+                                <label className="flex items-center gap-2 text-cocoa-700 hover:text-gold-600 font-sans font-bold uppercase tracking-widest cursor-pointer">
+                                    <Icon name="book" /> Import JSON
+                                    <input type="file" className="hidden" onChange={importData} accept=".json" />
+                                </label>
+                            </div>
+
+                            {toast && (
 								<div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[9999] bg-cocoa-900 text-gold-400 px-6 py-3 border-b-4 border-gold-500 shadow-2xl font-sans font-bold uppercase tracking-widest text-sm pointer-events-none animate-bounce">
 									{toast}
 								</div>
