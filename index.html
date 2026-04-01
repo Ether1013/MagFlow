@@ -1,0 +1,1530 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Magazine Editor & Reader</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,700&family=Oswald:wght@400;700&display=swap" rel="stylesheet">
+    <!-- ==========================================
+         MAGAZINE DATA SOURCE (PASTE EXPORTED JSON BELOW)
+         ========================================== -->
+    <script id="magazine-json-data" type="application/json">
+		[]
+	</script>
+    <!-- ==========================================
+         END OF DATA SOURCE
+         ========================================== -->
+    <script>
+        tailwind.config = {
+			theme: {
+				extend: {
+					colors: {
+						// 強制讓 Tailwind 顏色類別連動 CSS 變數
+						gold: { 400: 'var(--secondary)', 500: 'var(--secondary)', 600: 'var(--secondary)' },
+						cocoa: { 50: 'var(--bg)', 900: 'var(--primary)', 950: 'var(--primary)' }
+					}
+				}
+			}
+		}
+    </script>
+
+    <style>
+		/* 定義色系變數 */
+		:root[data-theme='earth'] { --bg: #fcf9f2; --primary: #2d1b10; --secondary: #b45309; --text: #2d1b10; }
+		:root[data-theme='forest'] { --bg: #f0f4f0; --primary: #1b3022; --secondary: #4a7c59; --text: #1b3022; }
+		:root[data-theme='ocean'] { --bg: #f0f7f9; --primary: #0a2342; --secondary: #0077b6; --text: #0a2342; }
+		:root[data-theme='flower'] { --bg: #fff5f8; --primary: #5d2e46; --secondary: #d46a7e; --text: #5d2e46; }
+		:root[data-theme='machine'] { --bg: #121212; --primary: #e0e0e0; --secondary: #00f2ff; --text: #f0f0f0; }
+        body { background-color: var(--bg); color: var(--text); transition: all 0.3s ease; }
+		.bg-cocoa-50 { background-color: var(--bg); }
+		.bg-cocoa-900 { background-color: var(--primary); }
+		.text-cocoa-900 { color: var(--primary); }
+		.bg-gold-500 { background-color: var(--secondary); }
+		.text-gold-400 { color: var(--secondary); }
+        .font-sans { font-family: 'Oswald', sans-serif; }
+        .drop-cap {
+            text-indent: 0 !important; /* 首字放大時不需要縮排 */
+        }
+        .drop-cap::first-letter {
+            float: left;
+            font-size: 5rem;
+            line-height: 0.8;
+            padding-top: 0.2rem;
+            padding-right: 0.6rem;
+            color: #b45309; 
+            font-family: 'Oswald', sans-serif;
+            font-weight: 700;
+        }
+        .vocab-word {
+            position: relative; cursor: pointer; color: #b45309; font-weight: 700;
+            border-bottom: 2px dashed #eab308; transition: all 0.2s ease;
+        }
+        .vocab-word:hover { background-color: #fef08a; }
+        .vocab-tooltip {
+            visibility: hidden; opacity: 0; position: absolute; bottom: 130%; left: 50%;
+            transform: translateX(-50%); background-color: #2d1b10; color: #fef08a;
+            padding: 8px 12px; border-radius: 4px; font-size: 0.875rem; white-space: nowrap;
+            z-index: 50; transition: all 0.2s ease; box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            border: 1px solid #b45309; pointer-events: none;
+        }
+        .vocab-word:hover .vocab-tooltip { visibility: visible; opacity: 1; }
+        .paragraph-text { 
+            text-indent: 2em; 
+            text-align: justify; 
+            line-height: 1.85; 
+        }
+        
+        /* Editor Styles */
+        .editor-node { border: 2px solid #d2b48c; transition: all 0.2s; }
+        .editor-node.active { border-color: #d97706; box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.2); }
+        .custom-scrollbar::-webkit-scrollbar {
+			height: 4px; /* 橫向捲軸高度 */
+		}
+		.custom-scrollbar::-webkit-scrollbar-track {
+			background: #f1e6d2; 
+			border-radius: 10px;
+		}
+		.custom-scrollbar::-webkit-scrollbar-thumb {
+			background: #d97706; /* 金色滑塊 */
+			border-radius: 10px;
+		}
+		.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+			background: #b45309;
+		}
+		.paragraph-text { 
+            text-indent: 2em; 
+            text-align: justify; 
+            line-height: 1.85; 
+            margin-bottom: 0; /* 調整 margin 由父容器控制 */
+        }
+    </style>
+</head>
+<body class="antialiased">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // --- Constants & Templates ---
+        const createEmptyBlock = (title = "New Block") => ({
+            id: 'b_' + Math.random().toString(36).substr(2, 9),
+            choiceTitle: title,
+            articleEn: "",
+            articleZh: "",
+            vocabulary: [],
+            questions: [],
+            images: []
+        });
+
+        // 尋找此函數並修改
+		const createEmptySection = () => ({
+			id: 's_' + Math.random().toString(36).substr(2, 9),
+			branchTitle: "Which path will you take?", // 新增此行
+			blocks: [createEmptyBlock()]
+		});
+
+        // --- Icons ---
+        // --- Icons (修正版) ---
+        const Icon = ({ name }) => {
+            const icons = {
+                plus: <path d="M12 5v14M5 12h14" />,
+                trash: <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />,
+                edit: <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 113 3L12 15l-4 1 1-4 9.5-9.5z" />,
+                book: <path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2zM22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" />,
+                eye: <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 15a3 3 0 100-6 3 3 0 000 6z" />,
+                volume: <path d="M11 5L6 9H2v6h4l5 4V5zM19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />,
+                save: (
+                    <React.Fragment>
+                        <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
+                        <path d="M17 21v-8H7v8M7 3v5h8" />
+                    </React.Fragment>
+                ),
+                image: (
+                    <React.Fragment>
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                        <circle cx="8.5" cy="8.5" r="1.5" />
+                        <polyline points="21 15 16 10 5 21" />
+                    </React.Fragment>
+                ),
+                chevronLeft: <polyline points="15 18 9 12 15 6" />,
+                play: <polygon points="5 3 19 12 5 21 5 3" />
+            };
+            return (
+                <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                    {icons[name]}
+                </svg>
+            );
+        };
+
+        // --- Helper: Speak ---
+        const speak = (text) => {
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'en-US';
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(utterance);
+        };
+
+        // --- Helper: Shuffle ---
+        const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
+
+        // --- Components ---
+
+        const VocabHighlighter = ({ text, vocabList }) => {
+            if (!vocabList || vocabList.length === 0) return <span>{text}</span>;
+            
+            // 建立正則表達式，對齊單字邊界
+            const words = vocabList.map(v => v.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+            const regex = new RegExp(`\\b(${words})\\b`, 'gi');
+            const parts = text.split(regex);
+
+            return parts.map((part, i) => {
+                const vocab = vocabList.find(v => v.word.toLowerCase() === part.toLowerCase());
+                if (vocab) {
+                    return (
+                        <span key={i} className="vocab-word" onClick={() => speak(vocab.word)}>
+                            {part}
+                            <span className="vocab-tooltip">[{vocab.pos}] {vocab.def}</span>
+                        </span>
+                    );
+                }
+                return part;
+            });
+        };
+
+        const QuizSection = ({ questions, pathKey }) => { // 改為接收 pathKey
+            const [userAnswers, setUserAnswers] = useState({});
+            const [showResults, setShowResults] = useState(false);
+            
+            // 當閱讀路徑改變（切換分支）時，重置測驗
+            useEffect(() => {
+                setUserAnswers({});
+                setShowResults(false);
+            }, [pathKey]);
+
+            // 這裡的邏輯維持不變，但確保題目順序在單次渲染中穩定
+            const shuffledQuestions = useMemo(() => {
+                return questions.map((q, qIdx) => ({
+                    ...q,
+                    globalIdx: qIdx, // 紀錄原始順序
+                    shuffledOptions: shuffle(q.options.map((opt, idx) => ({ text: opt, originalIndex: idx })))
+                }));
+            }, [questions, pathKey]);
+
+			// --- 補上這段 handleAnswer 邏輯 ---
+			const handleAnswer = (qIdx, oIdx) => {
+				// 如果已經顯示結果（提交後），禁止修改答案
+				if (showResults) return;
+
+				setUserAnswers(prev => ({
+					...prev,
+					[qIdx]: oIdx // 紀錄第 qIdx 題選擇了第 oIdx 個（打亂後的）選項
+				}));
+			};
+			// -------------------------------
+			
+			// 計算分數
+			const score = useMemo(() => {
+				if (!showResults) return null;
+				let correct = 0;
+				questions.forEach((q, idx) => {
+					const userIdx = userAnswers[idx];
+					if (userIdx !== undefined) {
+						const selected = shuffledQuestions[idx].shuffledOptions[userIdx];
+						if (selected.originalIndex === q.correct) correct++;
+					}
+				});
+				return { correct, total: questions.length };
+			}, [showResults, userAnswers, questions, shuffledQuestions]);
+			
+            if (!questions || questions.length === 0) return null;
+
+            return (
+                <section className="mt-20 bg-white p-8 md:p-12 border-t-8 border-cocoa-900 shadow-2xl relative overflow-hidden animate-fade-in-up">
+                    <div className="absolute top-0 right-0 bg-gold-500 text-cocoa-950 px-6 py-1 font-sans font-bold text-xs uppercase tracking-widest">
+                        {showResults && (
+							<span className="bg-cocoa-900 text-white px-2 py-0.5 rounded shadow-inner">
+								SCORE: {score.correct} / {score.total}
+							</span>
+						)}
+						<span>Final Knowledge Check</span>
+                    </div>
+					
+					<h3 className="font-sans font-bold text-3xl mb-10 uppercase tracking-widest text-cocoa-900 border-b border-cocoa-50 pb-4">
+						Review Quiz {showResults && <span className="text-gold-600 ml-4">({Math.round(score.correct/score.total*100)}%)</span>}
+					</h3>
+
+                    <div className="space-y-12">
+                        {shuffledQuestions.map((q, qIdx) => (
+                            <div key={qIdx} className="animate-fade-in-up">
+                                <div className="flex items-start gap-4 mb-6">
+                                    <span className="bg-cocoa-900 text-gold-400 w-8 h-8 flex items-center justify-center font-sans font-bold shrink-0">
+                                        {qIdx + 1}
+                                    </span>
+                                    <p className="font-sans font-bold text-xl text-cocoa-900 leading-tight">
+                                        {q.question}
+                                    </p>
+                                </div>
+
+                                <div className="space-y-3 ml-12">
+                                    {q.shuffledOptions.map((opt, oIdx) => {
+                                        const isSelected = userAnswers[qIdx] === oIdx;
+                                        const isCorrect = opt.originalIndex === q.correct;
+                                        let btnClass = "w-full text-left p-4 border-2 transition-all duration-200 flex items-center gap-4 ";
+                                        
+                                        if (showResults) {
+                                            if (isCorrect) btnClass += "bg-emerald-500 border-emerald-600 text-white font-bold shadow-md";
+                                            else if (isSelected) btnClass += "bg-red-500 border-red-600 text-white font-bold shadow-md";
+                                            else btnClass += "bg-gray-50 border-gray-100 text-gray-300 opacity-60";
+                                        } else {
+                                            if (isSelected) btnClass += "bg-gold-500 border-gold-600 text-cocoa-950 font-bold shadow-lg translate-x-2";
+                                            else btnClass += "bg-white border-cocoa-100 text-cocoa-700 hover:bg-gold-50 hover:border-gold-300";
+                                        }
+
+                                        return (
+                                            <button key={oIdx} onClick={() => handleAnswer(qIdx, oIdx)} className={btnClass} disabled={showResults}>
+                                                <div className={`w-6 h-6 rounded-full border-2 shrink-0 flex items-center justify-center ${
+                                                    showResults && isCorrect ? 'bg-white border-white' : isSelected ? 'bg-white border-white' : 'border-cocoa-200'
+                                                }`}>
+                                                    {isSelected && <div className={`w-2 h-2 rounded-full ${showResults ? (isCorrect ? 'bg-emerald-500' : 'bg-red-500') : 'bg-gold-600'}`} />}
+                                                </div>
+                                                <span className="text-lg">{opt.text}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                
+                                {showResults && (
+                                    <div className={`mt-4 ml-12 p-5 border-l-4 text-sm animate-fade-in ${
+                                        userAnswers[qIdx] === q.shuffledOptions.findIndex(o => o.originalIndex === q.correct)
+                                        ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : 'bg-red-50 border-red-500 text-red-900'
+                                    }`}>
+                                        <span className="font-sans font-bold uppercase tracking-widest block mb-1 text-xs">Explanation</span>
+                                        <p className="italic font-medium">{q.explanation}</p>
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                    
+                    {!showResults && (
+                        <div className="mt-12 flex justify-center border-t border-cocoa-50 pt-8">
+                            <button 
+                                onClick={() => setShowResults(true)}
+                                disabled={Object.keys(userAnswers).length < questions.length}
+                                className="bg-cocoa-900 text-gold-400 font-sans font-bold py-4 px-12 text-lg uppercase tracking-[0.2em] hover:bg-gold-500 hover:text-cocoa-900 transition-all shadow-xl disabled:opacity-30 active:scale-95"
+                            >
+                                Submit All Answers
+                            </button>
+                        </div>
+                    )}
+                </section>
+            );
+        };
+
+		const MagazineGallery = ({ images }) => {
+			const [currentIndex, setCurrentIndex] = useState(0);
+			if (!images || images.length === 0) return null;
+
+			const handlePrev = (e) => {
+				e.stopPropagation(); // 阻止事件冒泡
+				setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
+			};
+
+			const handleNext = (e) => {
+				e.stopPropagation(); // 阻止事件冒泡
+				setCurrentIndex((prev) => (prev + 1) % images.length);
+			};
+
+			const currentImg = images[currentIndex];
+
+			return (
+				/* 
+				   關鍵修正：
+				   1. h-[70vh]：強制固定高度，不讓頁面跳動
+				   2. bg-black：預載黑底，讓切換時視覺平滑
+				*/
+				<div className="relative mx-auto w-full max-w-[40vw] h-[70vh] overflow-hidden shadow-2xl my-20 group bg-black">
+					
+					{/* 圖片本身使用 key 來確保只有這裡觸發動畫，而非整個組件重掛 */}
+					<img 
+						key={currentImg.url} 
+						src={currentImg.url} 
+						className="w-full h-full object-contain animate-fade-in" 
+						alt="Gallery"
+						onLoad={(e) => e.target.classList.add('opacity-100')} // 確保載入後才顯示
+					/>
+
+					{/* 控制層 */}
+					<div className="absolute inset-0 z-20 pointer-events-none">
+						<div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+					</div>
+
+					{/* 按鈕層：確保 pointer-events-auto 讓按鈕可點擊 */}
+					{/* 導覽按鈕層：左右各佔 50% 全版感應 */}
+					{images.length > 1 && (
+						<div className="absolute inset-0 w-full h-full flex z-30">
+							
+							{/* 左半側感應區 (向前切) */}
+							<button 
+								onClick={handlePrev} 
+								className="w-1/2 h-full cursor-w-resize group/left outline-none"
+								title="Previous"
+							>
+								{/* 隱形但可增加一點點 hover 的微妙感 (選配) */}
+								<div className="w-full h-full group-hover/left:bg-white/5 transition-colors duration-300" />
+							</button>
+
+							{/* 右半側感應區 (向後切) */}
+							<button 
+								onClick={handleNext} 
+								className="w-1/2 h-full cursor-e-resize group/right outline-none"
+								title="Next"
+							>
+								{/* 隱形但可增加一點點 hover 的微妙感 (選配) */}
+								<div className="w-full h-full group-hover/right:bg-black/5 transition-colors duration-300" />
+							</button>
+						</div>
+					)}
+
+					{/* 文字層 */}
+					<div className="absolute bottom-0 left-0 w-full p-8 z-40 animate-fade-in-up pointer-events-none">
+    
+						{/* 補回：圖片計數器 (例如: SHOT 2 / 4) */}
+						{images.length > 1 && (
+							<div className="inline-block bg-gold-500 text-cocoa-950 px-3 py-1 font-sans font-black text-[10px] uppercase tracking-[0.2em] mb-4 shadow-xl pointer-events-none">
+								SHOT {currentIndex + 1} / {images.length}
+							</div>
+						)}
+						
+						{/* 標題 */}
+						{currentImg.title && (
+							<h2 className="text-xl font-sans font-black text-white uppercase drop-shadow-lg mb-2 leading-tight">
+								{currentImg.title}
+							</h2>
+						)}
+
+						{/* 註釋區塊 (英文與中文) */}
+						{(currentImg.descEn || currentImg.descZh) && (
+							<div className="border-l-2 border-gold-500 pl-4 space-y-2">
+								{/* 英文註釋 */}
+								{currentImg.descEn && (
+									<p className="text-gold-400 text-sm font-bold leading-tight drop-shadow-md">
+										{currentImg.descEn}
+									</p>
+								)}
+								
+								{/* 中文註釋 (補回此段) */}
+								{currentImg.descZh && (
+									<p className="text-cyan-50 text-xs font-sans font-bold leading-relaxed drop-shadow-md opacity-90">
+										{currentImg.descZh}
+									</p>
+								)}
+							</div>
+						)}
+					</div>
+				</div>
+			);
+		};
+
+        const MainApp = () => {
+		
+			const [voiceSettings, setVoiceSettings] = useState({ rate: 0.85, voiceIndex: 0 });
+			const [availableVoices, setAvailableVoices] = useState([]);
+			const [levels, setLevels] = useState([]);
+
+			// 初始化語音
+			useEffect(() => {
+				const loadVoices = () => {
+					const voices = window.speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'));
+					setAvailableVoices(voices);
+				};
+				window.speechSynthesis.onvoiceschanged = loadVoices;
+				loadVoices();
+			}, []);
+
+			const speak = (text, customRate) => {
+				window.speechSynthesis.cancel();
+				const utterance = new SpeechSynthesisUtterance(text);
+				if (availableVoices[voiceSettings.voiceIndex]) {
+					utterance.voice = availableVoices[voiceSettings.voiceIndex];
+				}
+				utterance.rate = customRate || voiceSettings.rate;
+				window.speechSynthesis.speak(utterance);
+			};
+			
+						const [isLoading, setIsLoading] = useState(false); // 新增載入狀態
+
+			useEffect(() => {
+				const params = new URLSearchParams(window.location.search);
+				const cloudUrl = params.get('src'); // 取得網址參數 ?src=...
+
+				// --- 函式：處理資料格式相容性 ---
+				const handleImportedData = (json) => {
+					if (json.data && Array.isArray(json.data)) { // 新格式 (含色系)
+						setLevels(json.data);
+						setCurrentTheme(json.theme || 'earth');
+					} else { // 舊格式 (純陣列)
+						setLevels(Array.isArray(json) ? json : [json]);
+						setCurrentTheme('earth');
+					}
+				};
+
+				// --- 優先序 1：讀取雲端 URL (Dropbox) ---
+				if (cloudUrl) {
+					setIsLoading(true);
+					// 自動轉換 Dropbox 連結為直接下載連結 (將 dl=0 改為 raw=1)
+					const directUrl = cloudUrl.includes('dropbox.com') 
+						? cloudUrl.replace(/dl=[01]/, 'raw=1') 
+						: cloudUrl;
+
+					fetch(directUrl)
+						.then(res => res.json())
+						.then(json => {
+							handleImportedData(json);
+							showToast("Cloud magazine loaded!");
+						})
+						.catch(err => {
+							console.error("Fetch error:", err);
+							showToast("Failed to load cloud data.");
+						})
+						.finally(() => setIsLoading(false));
+					return; // 如果有雲端來源，就不跑後面的本地讀取
+				}
+
+				// --- 優先序 2：讀取 HTML 內嵌 Script ---
+				const embeddedTag = document.getElementById('magazine-json-data');
+				if (embeddedTag) {
+					const rawContent = embeddedTag.textContent.trim();
+					if (rawContent.length > 2) {
+						try {
+							handleImportedData(JSON.parse(rawContent));
+							return;
+						} catch (e) {}
+					}
+				}
+
+				// --- 優先序 3：讀取本地暫存 (編輯模式用) ---
+				const saved = localStorage.getItem(DRAFT_KEY);
+				if (saved) {
+					try {
+						const { data, theme } = JSON.parse(saved);
+						setLevels(data);
+						setCurrentTheme(theme || 'earth');
+					} catch (e) {}
+				}
+			}, []);
+			
+			// --- 圖片預載邏輯 ---
+			useEffect(() => {
+				if (currentView === 'reader') {
+					const currentLevel = levels[activeLevelIdx];
+					if (!currentLevel || !currentLevel.sections) return;
+
+					// 1. 提取該關卡中所有區塊的圖片 URL
+					const imageUrls = [];
+					currentLevel.sections.forEach(section => {
+						section.blocks.forEach(block => {
+							if (block.images && Array.isArray(block.images)) {
+								block.images.forEach(img => {
+									if (img.url) imageUrls.push(img.url);
+								});
+							}
+						});
+					});
+
+					// 2. 移除重複項並執行預載
+					const uniqueUrls = [...new Set(imageUrls)];
+					
+					uniqueUrls.forEach(url => {
+						const img = new Image();
+						img.src = url;
+						// 圖片會被瀏覽器快取，下次顯示時就不會閃爍
+					});
+
+					console.log(`Preloading ${uniqueUrls.length} images for Reader Mode...`);
+				}
+			}, [currentView, activeLevelIdx, levels]);
+
+			// 完整閱讀功能
+			const playFullStory = (blocks) => {
+				const textToRead = blocks
+					.filter(b => !b.isChoice)
+					.map(b => b.articleEn)
+					.join(". ");
+				speak(textToRead);
+			};
+
+			// 1. 判斷權限
+			const isEditMode = useMemo(() => {
+				const params = new URLSearchParams(window.location.search);
+				return params.get('edit') === 'true';
+			}, []);
+			
+			// 1. 建立一個變數記錄是否已經成功從 HTML 載入資料
+			const hasEmbeddedData = useRef(false);
+
+			const [currentView, setCurrentView] = useState('home'); 
+			const [activeLevelIdx, setActiveLevelIdx] = useState(0);
+			const [activeBlockId, setActiveBlockId] = useState(null);
+			const [readerPath, setReaderPath] = useState({}); 
+			const [showTranslation, setShowTranslation] = useState(false);
+			const [toast, setToast] = useState("");
+			const [batchVocabText, setBatchVocabText] = useState("");
+			const [showBatchInput, setShowBatchInput] = useState(false);
+			const [batchQuizText, setBatchQuizText] = useState("");
+			const [showBatchQuizInput, setShowBatchQuizInput] = useState(false);
+
+            // --- 暫存邏輯 (LocalStorage) ---
+            const DRAFT_KEY = 'magazine_editor_draft';
+			
+			const EXPIRE_DAYS = 5;
+			
+			// 防止非編輯模式進入編輯畫面
+			useEffect(() => {
+				if (currentView === 'editor' && !isEditMode) {
+					setCurrentView('home');
+				}
+			}, [currentView, isEditMode]);
+
+			const [currentTheme, setCurrentTheme] = useState('earth');
+
+			// 當主題改變時，同步修改 HTML 的 data-theme 屬性
+			useEffect(() => {
+				document.documentElement.setAttribute('data-theme', currentTheme);
+			}, [currentTheme]);
+
+			const saveToDraft = () => {
+				const draft = {
+					theme: currentTheme, // 儲存主題
+					data: levels,
+					timestamp: Date.now()
+				};
+				localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+				showToast("Draft Saved (with theme)");
+			};
+
+            const showToast = (msg) => {
+                setToast(msg);
+                setTimeout(() => setToast(""), 3000);
+            };
+
+            // 初始化：讀取暫存
+            useEffect(() => {
+				if (hasEmbeddedData.current) return; // 如果 HTML 已經有資料，就不去讀舊的暫存
+                const saved = localStorage.getItem(DRAFT_KEY);
+                if (saved) {
+                    try {
+                        const { data, theme, timestamp } = JSON.parse(saved);
+                        const isExpired = (Date.now() - timestamp) > (EXPIRE_DAYS * 24 * 60 * 60 * 1000);
+                        
+                        if (!isExpired) {
+                            setLevels(data);
+                            showToast("Welcome back! Draft loaded.");
+							setCurrentTheme(theme || 'earth');
+                        } else {
+                            localStorage.removeItem(DRAFT_KEY);
+                        }
+                    } catch (e) {
+                        console.error("Failed to load draft", e);
+                    }
+                }
+            }, []);
+
+            // 監聽快捷鍵 Ctrl + S
+            useEffect(() => {
+                const handleKeyDown = (e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+                        e.preventDefault(); // 防止瀏覽器跳出儲存網頁視窗
+                        saveToDraft();
+                    }
+                };
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [levels]); // 依賴 levels 確保存到最新資料
+
+            // --- 其他原本的 Handlers ---
+            const saveToLocal = () => {
+				const dataStr = JSON.stringify({ theme: currentTheme, data: levels });
+				const blob = new Blob([dataStr], { type: 'application/json' });
+				const url = URL.createObjectURL(blob);
+				const link = document.createElement('a');
+				link.href = url;
+				link.download = `magazine_${currentTheme}_${new Date().getTime()}.json`;
+				link.click();
+			};
+
+            const importData = (e) => {
+				const file = e.target.files[0];
+				if (!file) return;
+				const reader = new FileReader();
+				reader.onload = (evt) => {
+					try {
+						const imported = JSON.parse(evt.target.result);
+						if (imported.data) { // 新格式
+							setLevels(imported.data);
+							setCurrentTheme(imported.theme || 'earth');
+						} else { // 舊格式 (純陣列)
+							setLevels(imported);
+							setCurrentTheme('earth');
+						}
+					} catch (err) { alert("Invalid JSON"); }
+				};
+				reader.readAsText(file);
+			};
+
+            // --- Handlers: Editor ---
+            const addLevel = () => {
+                const newLevel = { id: 'l' + Date.now(), title: 'New Level', sections: [createEmptySection()] };
+                setLevels([...levels, newLevel]);
+            };
+
+            const updateActiveLevel = (updater) => {
+                const newLevels = [...levels];
+                newLevels[activeLevelIdx] = updater(newLevels[activeLevelIdx]);
+                setLevels(newLevels);
+            };
+
+            const addSection = () => {
+                updateActiveLevel(lvl => ({ ...lvl, sections: [...lvl.sections, createEmptySection()] }));
+            };
+
+            const addHorizontalBlock = (sectionIdx) => {
+                updateActiveLevel(lvl => {
+                    const newSections = [...lvl.sections];
+                    newSections[sectionIdx].blocks.push(createEmptyBlock("Alternative Path"));
+                    return { ...lvl, sections: newSections };
+                });
+            };
+
+			const handleBatchImport = () => {
+				if (!batchVocabText.trim()) return;
+
+				// 1. 在函式內部直接取得最新的 activeBlock
+				const currentBlock = getActiveBlock(); 
+				if (!currentBlock) return; // 安全檢查
+
+				// 2. 解析貼上的文字
+				const rows = batchVocabText.split(/\r?\n/).filter(row => row.trim() !== "");
+				const importedVocab = rows.map(row => {
+					const cols = row.split('\t');
+					return {
+						word: cols[0]?.trim() || "",
+						pos: cols[1]?.trim() || "",
+						def: cols[2]?.trim() || ""
+					};
+				});
+
+				// 3. 使用剛剛取得的 currentBlock 來合併資料
+				updateBlockContent('vocabulary', [...currentBlock.vocabulary, ...importedVocab]);
+				
+				setBatchVocabText("");
+				setShowBatchInput(false);
+				if (typeof showToast === "function") showToast(`Imported ${importedVocab.length} words!`);
+			};
+			
+			const copyAiPrompt = () => {
+				const prompt = `請根據我接下來提供的文章內容，編寫英文閱讀測驗選擇題。
+					請嚴格遵守以下格式回傳，不要有任何多餘的文字說明，每題一行：
+
+					Q: [問題] | A: [選項0] | B: [選項1] | C: [選項2] | D: [選項3] | Correct: [正確答案索引0-3] | Exp: [簡短解析]
+
+					範例：
+					Q: What is the main idea? | A: Food | B: Travel | C: Music | D: Art | Correct: 1 | Exp: The text mentions traveling a lot.
+
+					文章內容如下：
+				`;
+				navigator.clipboard.writeText(prompt).then(() => {
+					// 3. 成功複製後，顯示提示訊息給編輯者
+					showToast("✅ 指令已複製！請至 AI 視窗貼上指令並附上文章內容。得到結果後，再點擊「批次匯入」貼回。");
+				}).catch(err => {
+					// 防止瀏覽器權限問題導致失敗
+					alert("複製失敗，請手動複製指令內容。");
+				});
+			};
+
+			const handleBatchQuizImport = () => {
+				if (!batchQuizText.trim()) return;
+
+				const currentBlock = getActiveBlock();
+				if (!currentBlock) return;
+
+				const rows = batchQuizText.split(/\r?\n/).filter(row => row.trim() !== "");
+				const importedQuestions = rows.map(row => {
+					try {
+						// 解析格式: Q: ... | A: ... | B: ... | C: ... | D: ... | Correct: ... | Exp: ...
+						const parts = row.split('|').map(p => p.trim());
+						const question = parts.find(p => p.startsWith('Q:'))?.replace('Q:', '').trim();
+						const options = [
+							parts.find(p => p.startsWith('A:'))?.replace('A:', '').trim(),
+							parts.find(p => p.startsWith('B:'))?.replace('B:', '').trim(),
+							parts.find(p => p.startsWith('C:'))?.replace('C:', '').trim(),
+							parts.find(p => p.startsWith('D:'))?.replace('D:', '').trim(),
+						].filter(opt => opt !== undefined);
+						
+						const correctStr = parts.find(p => p.startsWith('Correct:'))?.replace('Correct:', '').trim();
+						const explanation = parts.find(p => p.startsWith('Exp:'))?.replace('Exp:', '').trim() || "";
+
+						return {
+							question: question || "New Question",
+							options: options.length > 0 ? options : ["Opt1", "Opt2"],
+							correct: parseInt(correctStr) || 0,
+							explanation: explanation
+						};
+					} catch (e) {
+						console.error("Row parse error", e);
+						return null;
+					}
+				}).filter(q => q !== null);
+
+				updateBlockContent('questions', [...currentBlock.questions, ...importedQuestions]);
+				setBatchQuizText("");
+				setShowBatchQuizInput(false);
+				showToast(`Successfully imported ${importedQuestions.length} questions!`);
+			};
+			
+            const getActiveBlock = () => {
+                if (!activeBlockId) return null;
+                for (let s of levels[activeLevelIdx].sections) {
+                    for (let b of s.blocks) {
+                        if (b.id === activeBlockId) return b;
+                    }
+                }
+                return null;
+            };
+
+            const updateBlockContent = (field, value) => {
+                updateActiveLevel(lvl => {
+                    const newSections = lvl.sections.map(s => ({
+                        ...s,
+                        blocks: s.blocks.map(b => b.id === activeBlockId ? { ...b, [field]: value } : b)
+                    }));
+                    return { ...lvl, sections: newSections };
+                });
+            };
+
+            const handleImagePaste = (e) => {
+				// 阻止預設行為，避免直接貼上文字到其他地方
+				const items = e.clipboardData.items;
+				for (let i = 0; i < items.length; i++) {
+					if (items[i].type.indexOf("image") !== -1) {
+						const blob = items[i].getAsFile();
+						const reader = new FileReader();
+						reader.onload = (event) => {
+							const currentBlock = getActiveBlock();
+							// 改為存入物件結構
+							const newImgObj = { 
+								url: event.target.result, 
+								title: "", 
+								descEn: "", 
+								descZh: "" 
+							};
+							updateBlockContent('images', [...currentBlock.images, newImgObj]);
+						};
+						reader.readAsDataURL(blob);
+					}
+				}
+			};
+
+            // --- Home View ---
+            if (currentView === 'home') {
+				if (isLoading) {
+					return (
+						<div className="h-screen w-full flex flex-col items-center justify-center bg-cocoa-50">
+							<div className="w-12 h-12 border-4 border-gold-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+							<p className="font-sans font-bold text-cocoa-900 uppercase tracking-[0.3em] animate-pulse">Loading Magazine...</p>
+						</div>
+					);
+				}
+				return (
+					<div className="min-h-screen p-10 bg-cocoa-50">
+						<div className="max-w-5xl mx-auto">
+							<h1 className="text-5xl font-sans font-bold text-cocoa-900 mb-12 border-b-4 border-gold-500 pb-4">Magazine Manager</h1>
+							{isEditMode && (
+								<div className="mb-10 flex flex-wrap gap-4 items-center bg-white/50 p-4 rounded-lg border border-cocoa-900/10">
+									<span className="text-xs font-sans font-bold uppercase tracking-widest opacity-60">System Palette:</span>
+									{[
+										{ id: 'earth', name: '大地', color: '#b45309' },
+										{ id: 'forest', name: '森林', color: '#4a7c59' },
+										{ id: 'ocean', name: '海洋', color: '#0077b6' },
+										{ id: 'flower', name: '花田', color: '#d46a7e' },
+										{ id: 'machine', name: '機械', color: '#00f2ff' }
+									].map(t => (
+										<button 
+											key={t.id}
+											onClick={() => setCurrentTheme(t.id)}
+											className={`flex items-center gap-2 px-4 py-2 border-2 transition-all font-sans font-bold text-sm ${currentTheme === t.id ? 'border-cocoa-900 bg-cocoa-900 text-gold-400' : 'border-transparent bg-white hover:border-gold-500'}`}
+										>
+											<div className="w-3 h-3 rounded-full" style={{ backgroundColor: t.color }} />
+											{t.name}
+										</button>
+									))}
+								</div>
+							)}
+							<div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+								{levels.map((lvl, idx) => (
+									<div key={lvl.id || idx} className="bg-white p-6 shadow-xl border-t-8 border-cocoa-800 flex flex-col justify-between group">
+										<div>
+											<h2 className="text-2xl font-sans font-bold text-cocoa-900">
+												{lvl.title || "Untitled Level"}
+											</h2>
+											<p className="text-sm text-cocoa-400 mt-2">
+												{lvl.sections ? lvl.sections.length : 0} Sections
+											</p>
+										</div>
+										<div className="mt-8 flex gap-2">
+											<button onClick={() => { setActiveLevelIdx(idx); setCurrentView('reader'); setShowTranslation(false); }} className="flex-1 bg-gold-500 text-white py-2 font-sans font-bold hover:bg-gold-600 flex items-center justify-center gap-2">
+												<Icon name="play" /> Read
+											</button>
+											
+											{isEditMode && (
+												<React.Fragment>
+													<button onClick={() => { setActiveLevelIdx(idx); setCurrentView('editor'); }} className="bg-cocoa-100 text-cocoa-800 p-2 hover:bg-cocoa-200">
+														<Icon name="edit" />
+													</button>
+													<button onClick={() => setLevels(levels.filter((_, i) => i !== idx))} className="bg-red-50 text-red-600 p-2 hover:bg-red-100">
+														<Icon name="trash" />
+													</button>
+												</React.Fragment>
+											)}
+										</div>
+									</div>
+								))}
+								
+								{isEditMode && (
+									<button onClick={addLevel} className="border-4 border-dashed border-cocoa-200 p-6 flex flex-col items-center justify-center text-cocoa-300 hover:text-gold-500 hover:border-gold-500 transition-all min-h-[150px]">
+										<Icon name="plus" />
+										<span className="font-sans font-bold mt-2 uppercase">New Level</span>
+									</button>
+								)}
+							</div>
+                            {isEditMode && (
+								<div className="mt-20 p-8 border-t border-cocoa-200 flex items-center justify-between">
+									<button onClick={saveToLocal} className="flex items-center gap-2 text-cocoa-700 hover:text-gold-600 font-sans font-bold uppercase tracking-widest">
+										<Icon name="save" /> Export Database
+									</button>
+									<label className="flex items-center gap-2 text-cocoa-700 hover:text-gold-600 font-sans font-bold uppercase tracking-widest cursor-pointer">
+										<Icon name="book" /> Import JSON
+										<input type="file" className="hidden" onChange={importData} accept=".json" />
+									</label>
+								</div>
+							)}
+							{toast && (
+								<div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[9999] bg-cocoa-900 text-gold-400 px-6 py-3 border-b-4 border-gold-500 shadow-2xl font-sans font-bold uppercase tracking-widest text-sm pointer-events-none animate-bounce">
+									{toast}
+								</div>
+							)}
+                        </div>
+                    </div>
+                );
+            }
+
+            // --- Editor View ---
+            if (currentView === 'editor') {
+                const activeBlock = getActiveBlock();
+                return (
+                    <div className="h-screen flex flex-col bg-white overflow-hidden">
+                        <header className="bg-cocoa-900 p-4 text-white flex justify-between items-center z-50 shadow-lg">
+                            <div className="flex items-center gap-4">
+                                <button onClick={() => setCurrentView('home')} className="hover:text-gold-400 transition-colors">
+                                    <Icon name="chevronLeft" />
+                                </button>
+                                <input 
+                                    className="bg-transparent border-b border-cocoa-700 font-sans font-bold text-xl px-2 focus:border-gold-500 outline-none transition-all"
+                                    value={levels[activeLevelIdx].title}
+                                    onChange={(e) => updateActiveLevel(l => ({ ...l, title: e.target.value }))}
+                                />
+                            </div>
+                            <div className="flex gap-4">
+                                <button onClick={() => setCurrentView('reader')} className="bg-gold-500 px-6 py-2 font-sans font-bold hover:bg-gold-600 flex items-center gap-2 text-cocoa-950 transition-all">
+                                    <Icon name="eye" /> Preview Mode
+                                </button>
+                            </div>
+                        </header>
+
+                        <div className="flex-1 flex overflow-hidden">
+                            <div className="w-1/3 bg-cocoa-50 border-r border-cocoa-200 overflow-y-auto p-8 flex flex-col items-center">
+                                <h3 className="font-sans font-bold text-cocoa-400 mb-8 uppercase tracking-[0.2em] text-xs">Vertical Flow (Sections)</h3>
+                                {levels[activeLevelIdx].sections.map((sec, sIdx) => (
+									<div key={sec.id} className="flex flex-col items-center mb-12 w-full px-2">
+										
+										{/* 分支標題編輯 (先前新增的功能) */}
+										{sec.blocks.length > 1 && (
+											<div className="w-full mb-2 px-6">
+												<input 
+													className="w-full bg-transparent border-b border-cocoa-100 text-[10px] py-1 outline-none focus:border-gold-500 transition-all italic text-cocoa-400 text-center"
+													value={sec.branchTitle || "Which path will you take?"}
+													onChange={(e) => {
+														const val = e.target.value;
+														updateActiveLevel(lvl => {
+															const newSections = [...lvl.sections];
+															newSections[sIdx].branchTitle = val;
+															return { ...lvl, sections: newSections };
+														});
+													}}
+												/>
+											</div>
+										)}
+
+										{/* --- 修改重點：橫向 Block 容器 --- */}
+										<div className="flex gap-6 overflow-x-auto py-6 px-8 w-full custom-scrollbar justify-start items-start">
+											{sec.blocks.map((blk) => (
+												<div 
+													key={blk.id}
+													onClick={() => setActiveBlockId(blk.id)}
+													className={`editor-node bg-white p-4 min-w-[160px] max-w-[200px] cursor-pointer text-center relative group shrink-0 shadow-sm hover:shadow-md ${activeBlockId === blk.id ? 'active scale-105' : ''}`}
+												>
+													<span className="text-xs font-sans font-bold text-cocoa-800 truncate block">
+														{blk.choiceTitle || "New Block"}
+													</span>
+													
+													{/* 刪除按鈕 */}
+													{sec.blocks.length > 1 && (
+														<button 
+															onClick={(e) => { 
+																e.stopPropagation(); 
+																updateActiveLevel(lvl => {
+																	const nSec = [...lvl.sections];
+																	nSec[sIdx].blocks = nSec[sIdx].blocks.filter(b => b.id !== blk.id);
+																	return {...lvl, sections: nSec};
+																});
+															}}
+															className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 hover:scale-110 transition-all shadow-md z-10"
+														>
+															<Icon name="trash" />
+														</button>
+													)}
+												</div>
+											))}
+
+											{/* 新增橫向 Block 按鈕 */}
+											<button 
+												onClick={() => addHorizontalBlock(sIdx)} 
+												className="shrink-0 border-2 border-dashed border-cocoa-200 w-12 h-12 flex items-center justify-center text-cocoa-300 hover:text-gold-500 hover:border-gold-500 transition-all bg-white/50"
+											>
+												<Icon name="plus" />
+											</button>
+										</div>
+
+										{/* 垂直連接線 */}
+										{sIdx < levels[activeLevelIdx].sections.length - 1 && (
+											<div className="h-10 w-0.5 bg-cocoa-200 mt-2"></div>
+										)}
+									</div>
+								))}
+                                <button onClick={addSection} className="mt-4 bg-cocoa-800 text-gold-400 w-12 h-12 rounded-full flex items-center justify-center hover:bg-cocoa-900 transition-all shadow-lg">
+                                    <Icon name="plus" />
+                                </button>
+                            </div>
+
+                            <div className="flex-1 bg-white overflow-y-auto p-10">
+                                {activeBlock ? (
+                                    <div className="max-w-3xl mx-auto space-y-10 animate-fade-in">
+                                        <section>
+                                            <label className="block font-sans font-bold text-xs text-gold-600 mb-2 uppercase tracking-widest">Block Choice Title</label>
+                                            <input 
+                                                className="w-full text-3xl font-sans font-bold border-b-2 border-cocoa-100 outline-none focus:border-gold-500 pb-2 transition-all"
+                                                value={activeBlock.choiceTitle}
+                                                onChange={(e) => updateBlockContent('choiceTitle', e.target.value)}
+                                            />
+                                        </section>
+
+                                        <section className="grid grid-cols-2 gap-8">
+                                            <div>
+                                                <label className="block font-sans font-bold text-xs text-cocoa-400 mb-2 uppercase">Article (English)</label>
+                                                <textarea 
+                                                    className="w-full h-64 p-4 bg-cocoa-50 border border-cocoa-100 rounded outline-none focus:border-gold-500 font-body leading-relaxed transition-all"
+                                                    value={activeBlock.articleEn}
+                                                    onChange={(e) => updateBlockContent('articleEn', e.target.value)}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block font-sans font-bold text-xs text-cocoa-400 mb-2 uppercase">Translation (Chinese)</label>
+                                                <textarea 
+                                                    className="w-full h-64 p-4 bg-cocoa-50 border border-cocoa-100 rounded outline-none focus:border-gold-500 leading-relaxed transition-all"
+                                                    value={activeBlock.articleZh}
+                                                    onChange={(e) => updateBlockContent('articleZh', e.target.value)}
+                                                />
+                                            </div>
+                                        </section>
+
+                                        <section className="p-6 border-2 border-dashed border-cocoa-100 rounded-lg">
+											<label className="block font-sans font-bold text-xs text-cocoa-400 mb-4 uppercase tracking-widest">
+												Images Management (Click box to Paste Ctrl+V)
+											</label>
+											
+											<div className="space-y-6 mb-6">
+												// 在 Editor View 的圖片管理區塊
+												{activeBlock.images.map((img, idx) => (
+													<div key={idx} className="flex flex-col md:flex-row gap-4 bg-cocoa-50 p-4 border border-cocoa-100 relative group mb-4">
+														<div className="w-40 h-40 shrink-0 bg-white border border-cocoa-200">
+															<img src={img.url} className="w-full h-full object-cover" />
+														</div>
+														<div className="flex-1 space-y-2">
+															{/* 對應到 Gallery 的 Title */}
+															<input 
+																placeholder="Gallery Title (e.g. TRUE CHAMPION'S SMILE)" 
+																className="w-full font-sans font-bold text-sm bg-transparent border-b border-cocoa-200 focus:border-gold-500 outline-none"
+																value={img.title || ""}
+																onChange={(e) => {
+																	const newImgs = [...activeBlock.images];
+																	newImgs[idx].title = e.target.value;
+																	updateBlockContent('images', newImgs);
+																}}
+															/>
+															{/* 對應到 Gallery 的 descEn */}
+															<textarea 
+																placeholder="English Description..." 
+																className="w-full text-xs font-body bg-transparent border border-cocoa-100 p-2 focus:border-gold-500 outline-none"
+																rows="2"
+																value={img.descEn || ""}
+																onChange={(e) => {
+																	const newImgs = [...activeBlock.images];
+																	newImgs[idx].descEn = e.target.value;
+																	updateBlockContent('images', newImgs);
+																}}
+															/>
+															{/* 對應到 Gallery 的 descZh */}
+															<textarea 
+																placeholder="中文敘述..." 
+																className="w-full text-xs bg-transparent border border-cocoa-100 p-2 focus:border-gold-500 outline-none"
+																rows="2"
+																value={img.descZh || ""}
+																onChange={(e) => {
+																	const newImgs = [...activeBlock.images];
+																	newImgs[idx].descZh = e.target.value;
+																	updateBlockContent('images', newImgs);
+																}}
+															/>
+														</div>
+														<button onClick={() => updateBlockContent('images', activeBlock.images.filter((_, i) => i !== idx))} className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-all"><Icon name="trash" /></button>
+													</div>
+												))}
+											</div>
+
+											{/* 貼上區域與 URL 輸入 */}
+											<div className="flex flex-col md:flex-row gap-4">
+												<div 
+													tabIndex="0" // 關鍵：讓 div 可以被 Focus
+													onPaste={handleImagePaste} 
+													className="flex-1 h-20 flex flex-col items-center justify-center border-2 border-dashed border-cocoa-200 text-cocoa-300 bg-white hover:bg-gold-50 hover:border-gold-300 transition-all cursor-pointer focus:ring-2 focus:ring-gold-500 outline-none"
+												>
+													<Icon name="image" />
+													<span className="text-[10px] font-sans font-bold mt-1 uppercase">Click here & Paste Image</span>
+												</div>
+												
+												<div className="flex-1 flex gap-2 items-end">
+													<input 
+														id="img-url-input-new" 
+														type="text" 
+														placeholder="Or paste URL here..." 
+														className="flex-1 border-b border-cocoa-200 p-2 text-xs outline-none focus:border-gold-500" 
+													/>
+													<button onClick={() => {
+														const input = document.getElementById('img-url-input-new');
+														if(input.value) { 
+															updateBlockContent('images', [...activeBlock.images, { url: input.value, title: "", descEn: "", descZh: "" }]); 
+															input.value = ''; 
+														}
+													}} className="bg-cocoa-800 text-white px-4 py-2 text-[10px] font-bold font-sans hover:bg-cocoa-900">ADD URL</button>
+												</div>
+											</div>
+										</section>
+
+                                        <section>
+											<div className="flex justify-between items-center mb-4 border-b border-cocoa-50 pb-2">
+												<label className="font-sans font-bold text-xs text-gold-600 uppercase tracking-widest">Vocabulary Cards</label>
+												<div className="flex gap-4">
+													<button 
+														onClick={() => setShowBatchInput(!showBatchInput)} 
+														className="text-xs font-sans font-bold text-cocoa-400 hover:text-gold-500 flex items-center gap-1 transition-all"
+													>
+														<Icon name="plus" /> BATCH IMPORT
+													</button>
+													<button 
+														onClick={() => updateBlockContent('vocabulary', [...activeBlock.vocabulary, { word: "Word", pos: "n.", def: "Meaning" }])} 
+														className="text-xs font-sans font-bold text-gold-500 hover:text-gold-600 flex items-center gap-1 transition-all"
+													>
+														<Icon name="plus" /> ADD WORD
+													</button>
+												</div>
+											</div>
+
+											{/* 批次匯入輸入框 */}
+											{showBatchInput && (
+												<div className="mb-6 p-4 bg-gold-50 border-2 border-gold-200 animate-fade-in">
+													<p className="text-[10px] font-sans font-bold text-gold-600 mb-2 uppercase">
+														Paste from Excel / Sheets (Columns: Word, POS, Definition)
+													</p>
+													<textarea 
+														className="w-full h-32 p-3 text-sm font-mono border border-gold-200 outline-none focus:ring-2 focus:ring-gold-400"
+														placeholder="Example:&#10;wave	n.	浪潮&#10;catchy	adj.	朗朗上口的"
+														value={batchVocabText}
+														onChange={(e) => setBatchVocabText(e.target.value)}
+													/>
+													<div className="flex justify-end gap-2 mt-2">
+														<button onClick={() => setShowBatchInput(false)} className="px-3 py-1 text-xs font-sans font-bold text-cocoa-400">Cancel</button>
+														<button onClick={handleBatchImport} className="bg-gold-500 text-cocoa-950 px-4 py-1 text-xs font-sans font-bold hover:bg-gold-600 shadow-md">Confirm Import</button>
+													</div>
+												</div>
+											)}
+
+											<div className="space-y-2">
+												{activeBlock.vocabulary.map((v, i) => (
+													<div key={i} className="flex gap-2 bg-cocoa-50 p-3 rounded group shadow-sm">
+														{/* 原有的單字輸入欄位... */}
+														<input className="flex-1 font-bold bg-transparent border-b border-transparent focus:border-gold-500 outline-none transition-all" value={v.word} onChange={(e) => {
+															const newV = [...activeBlock.vocabulary]; newV[i].word = e.target.value; updateBlockContent('vocabulary', newV);
+														}} />
+														<input className="w-16 italic bg-transparent border-b border-transparent focus:border-gold-500 outline-none transition-all" value={v.pos} onChange={(e) => {
+															const newV = [...activeBlock.vocabulary]; newV[i].pos = e.target.value; updateBlockContent('vocabulary', newV);
+														}} />
+														<input className="flex-[2] bg-transparent border-b border-transparent focus:border-gold-500 outline-none transition-all" value={v.def} onChange={(e) => {
+															const newV = [...activeBlock.vocabulary]; newV[i].def = e.target.value; updateBlockContent('vocabulary', newV);
+														}} />
+														<button onClick={() => updateBlockContent('vocabulary', activeBlock.vocabulary.filter((_, idx) => idx !== i))} className="text-red-400 opacity-0 group-hover:opacity-100 transition-all"><Icon name="trash" /></button>
+													</div>
+												))}
+											</div>
+										</section>
+
+                                        <section className="pb-10">
+											<div className="flex justify-between items-center mb-4 border-b border-cocoa-50 pb-2">
+												<label className="font-sans font-bold text-xs text-cocoa-800 uppercase tracking-widest">Reading Quiz</label>
+												<div className="flex gap-3">
+													{/* AI PROMPT 按鈕 */}
+													<button 
+														onClick={copyAiPrompt}
+														className="text-xs font-sans font-bold text-blue-500 hover:text-blue-600 flex items-center gap-1 transition-all"
+													>
+														<Icon name="edit" /> AI PROMPT
+													</button>
+													{/* 批次匯入切換按鈕 */}
+													<button 
+														onClick={() => setShowBatchQuizInput(!showBatchQuizInput)}
+														className="text-xs font-sans font-bold text-cocoa-400 hover:text-gold-500 flex items-center gap-1 transition-all"
+													>
+														<Icon name="plus" /> BATCH IMPORT
+													</button>
+													{/* 原本的新增按鈕 */}
+													<button 
+														onClick={() => updateBlockContent('questions', [...activeBlock.questions, { question: "New Question?", options: ["Opt1", "Opt2"], correct: 0, explanation: "" }])} 
+														className="text-xs font-sans font-bold text-gold-500 hover:text-gold-600 flex items-center gap-1 transition-all"
+													>
+														<Icon name="plus" /> ADD QUESTION
+													</button>
+												</div>
+											</div>
+
+											{/* 批次匯入題目輸入框 */}
+											{showBatchQuizInput && (
+												<div className="mb-8 p-5 bg-blue-50 border-2 border-blue-100 animate-fade-in shadow-inner">
+													<p className="text-[10px] font-sans font-bold text-blue-600 mb-2 uppercase tracking-widest">
+														Paste the AI response below (One question per line)
+													</p>
+													<textarea 
+														className="w-full h-40 p-4 text-sm font-mono border border-blue-200 outline-none focus:ring-2 focus:ring-blue-400 rounded bg-white shadow-sm"
+														placeholder="Q: Why...? | A: Yes | B: No | C: Maybe | D: Never | Correct: 0 | Exp: Because..."
+														value={batchQuizText}
+														onChange={(e) => setBatchQuizText(e.target.value)}
+													/>
+													<div className="flex justify-end gap-3 mt-3">
+														<button onClick={() => setShowBatchQuizInput(false)} className="px-4 py-1.5 text-xs font-sans font-bold text-cocoa-400 hover:text-cocoa-600">Cancel</button>
+														<button onClick={handleBatchQuizImport} className="bg-blue-600 text-white px-6 py-1.5 text-xs font-sans font-bold hover:bg-blue-700 shadow-md transition-all">Import All Questions</button>
+													</div>
+												</div>
+											)}
+
+											<div className="space-y-8">
+                                                {activeBlock.questions.map((q, i) => (
+                                                    <div key={i} className="bg-cocoa-50/50 p-6 border-l-4 border-cocoa-200 shadow-sm">
+                                                        <div className="flex justify-between items-start gap-4 mb-4">
+                                                            <textarea className="flex-1 font-bold bg-transparent border-b focus:border-gold-500 outline-none transition-all" value={q.question} onChange={(e) => {
+                                                                const newQ = [...activeBlock.questions]; newQ[i].question = e.target.value; updateBlockContent('questions', newQ);
+                                                            }} />
+                                                            <button onClick={() => updateBlockContent('questions', activeBlock.questions.filter((_, idx) => idx !== i))} className="text-red-400 transition-all"><Icon name="trash" /></button>
+                                                        </div>
+                                                        <div className="space-y-2 mb-4">
+                                                            {q.options.map((opt, oi) => (
+                                                                <div key={oi} className="flex items-center gap-2">
+                                                                    <input type="radio" checked={q.correct === oi} onChange={() => {
+                                                                        const newQ = [...activeBlock.questions]; newQ[i].correct = oi; updateBlockContent('questions', newQ);
+                                                                    }} />
+                                                                    <input className="flex-1 text-sm bg-transparent border-b focus:border-gold-500 outline-none transition-all" value={opt} onChange={(e) => {
+                                                                        const newQ = [...activeBlock.questions]; newQ[i].options[oi] = e.target.value; updateBlockContent('questions', newQ);
+                                                                    }} />
+                                                                    {oi > 1 && <button onClick={() => {
+                                                                        const newQ = [...activeBlock.questions]; newQ[i].options.splice(oi, 1); updateBlockContent('questions', newQ);
+                                                                    }} className="text-red-300 hover:text-red-500 text-xs transition-all">Remove</button>}
+                                                                </div>
+                                                            ))}
+                                                            <button onClick={() => {
+                                                                const newQ = [...activeBlock.questions]; newQ[i].options.push("New Option"); updateBlockContent('questions', newQ);
+                                                            }} className="text-xs text-gold-500 font-bold hover:text-gold-600 transition-all">+ Add Option</button>
+                                                        </div>
+                                                        <input placeholder="Explanation (Optional)..." className="w-full text-xs italic bg-transparent border-b outline-none focus:border-gold-500 transition-all" value={q.explanation} onChange={(e) => {
+                                                            const newQ = [...activeBlock.questions]; newQ[i].explanation = e.target.value; updateBlockContent('questions', newQ);
+                                                        }} />
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </section>
+                                    </div>
+                                ) : (
+                                    <div className="h-full flex flex-col items-center justify-center text-cocoa-200">
+                                        <div className="scale-[2] mb-6 opacity-20"><Icon name="book" /></div>
+                                        <p className="font-sans font-bold mt-4 uppercase tracking-[0.3em]">Select a block to edit</p>
+                                    </div>
+                                )}
+								{toast && (
+									<div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[9999] bg-cocoa-900 text-gold-400 px-6 py-3 border-b-4 border-gold-500 shadow-2xl font-sans font-bold uppercase tracking-widest text-sm pointer-events-none animate-bounce">
+										{toast}
+									</div>
+								)}
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // --- Reader View ---
+            if (currentView === 'reader') {
+                const level = levels[activeLevelIdx];
+                const activePathBlocks = [];
+                let shouldStop = false;
+
+                for (let s of level.sections) {
+                    if (shouldStop) break;
+                    if (s.blocks.length === 1) {
+						activePathBlocks.push({ ...s.blocks[0], sectionId: s.id, isChoice: false });
+					} else {
+						const chosenBlockId = readerPath[s.id];
+						if (chosenBlockId) {
+							const chosen = s.blocks.find(b => b.id === chosenBlockId);
+							activePathBlocks.push({ ...chosen, sectionId: s.id, isChoice: false });
+						} else {
+							activePathBlocks.push({ 
+								sectionId: s.id, 
+								isChoice: true, 
+								branchTitle: s.branchTitle, // 確保傳遞此變數
+								options: s.blocks.map(b => ({ id: b.id, title: b.choiceTitle })) 
+							});
+							shouldStop = true;
+						}
+					}
+                }
+
+                return (
+                    <div className="min-h-screen bg-cocoa-50 animate-fade-in pb-20">
+                        <nav className="fixed top-0 w-full z-50 bg-cocoa-50/95 backdrop-blur-md border-b-4 border-gold-500 h-16 flex items-center justify-between px-8 shadow-md">
+                            <button onClick={() => setCurrentView('home')} className="flex items-center gap-2 font-sans font-bold text-cocoa-900 uppercase text-sm tracking-widest hover:text-gold-600 transition-all">
+                                <Icon name="chevronLeft" /> Exit
+                            </button>
+                            <div className="hidden md:block font-sans font-bold text-cocoa-900 uppercase tracking-[0.3em]">{level.title}</div>
+                            <div className="flex items-center gap-4">
+                                <button onClick={() => setShowTranslation(!showTranslation)} className={`px-4 py-2 text-xs text-white font-sans font-bold shadow-md transition-all uppercase tracking-widest flex items-center gap-2 ${showTranslation ? 'bg-cocoa-800 text-gold-200' : 'bg-gold-500 text-cocoa-950'}`}>
+                                    <Icon name="book" /> {showTranslation ? 'Hide Translation' : 'Translation'}
+                                </button>
+                                <button onClick={() => { setReaderPath({}); window.scrollTo(0, 0); }} className="text-[10px] font-sans font-bold text-cocoa-400 hover:text-gold-600 uppercase border border-cocoa-200 px-2 py-1 transition-all">Restart</button>
+                            </div>
+                        </nav>
+
+                        <div className="relative w-full h-[40vh] bg-cocoa-900 pt-16 border-b-8 border-gold-500 overflow-hidden">
+                            <div className="absolute inset-0 opacity-30">
+                                <img src="https://lh3.googleusercontent.com/d/170GDqHZPEAPmxaPjt2Se6jZnJUWmaZlq" className="w-full h-full object-cover" />
+                            </div>
+                            <div className="relative z-10 h-full flex flex-col items-center justify-center text-center px-4">
+                                <h1 className="text-4xl md:text-6xl font-sans font-bold text-white uppercase tracking-tighter drop-shadow-xl">{level.title}</h1>
+                            </div>
+                        </div>
+
+                        <main className="max-w-7xl mx-auto w-full px-6 py-16 flex flex-col lg:flex-row gap-16">
+                            <div className="lg:w-2/3">
+                                {activePathBlocks.map((blk, idx) => {
+                                    if (blk.isChoice) {
+                                        return (
+                                            <div key={blk.sectionId} className="my-12 p-10 bg-white border-4 border-double border-gold-400 text-center animate-fade-in-up shadow-xl">
+                                                <h3 className="font-sans font-bold text-cocoa-900 mb-8 uppercase tracking-[0.2em] text-xl">
+													{blk.branchTitle || "Which path will you take?"}
+												</h3>
+                                                <div className="flex flex-wrap justify-center gap-6">
+                                                    {blk.options.map(opt => (
+                                                        <button 
+															key={opt.id}
+															onClick={() => {
+																// 1. 更新路徑狀態
+																setReaderPath(prev => ({ ...prev, [blk.sectionId]: opt.id }));
+
+																// 2. 執行精確捲動
+																setTimeout(() => {
+																	const targetElement = document.getElementById(opt.id);
+																	if (targetElement) {
+																		// 計算位置，並預留頂部導覽列的高度 (約 80px)
+																		const offset = 80; 
+																		const elementPosition = targetElement.getBoundingClientRect().top;
+																		const offsetPosition = elementPosition + window.pageYOffset - offset;
+
+																		window.scrollTo({
+																			top: offsetPosition,
+																			behavior: 'smooth'
+																		});
+																	}
+																}, 100); // 延遲 100ms 確保 React 已將新內容渲染到 DOM
+															}}
+															className="bg-cocoa-900 text-gold-400 px-10 py-4 font-sans font-bold text-lg hover:bg-gold-500 hover:text-cocoa-900 transition-all shadow-xl hover:-translate-y-1 active:translate-y-0">
+															{opt.title}
+														</button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        );
+                                    }
+
+                                    const paragraphsEn = blk.articleEn.split('\n').filter(p => p.trim());
+                                    const paragraphsZh = blk.articleZh.split('\n').filter(p => p.trim());
+
+                                    return (
+                                        <article key={blk.id} id={blk.id} className="mb-24 animate-fade-in">
+                                            {/* 在 Reader View 內部找到 blk.images.map */}
+											{blk.images && blk.images.length > 0 && (
+												<MagazineGallery 
+													images={blk.images}
+												/>
+											)}
+                                            {/* 注意：這裡移除了原本的 QuizSection */}
+                                            <div className="space-y-12">
+                                                {paragraphsEn.map((pText, pIdx) => (
+                                                    <div key={pIdx} className="relative group">
+                                                        <div className="flex items-start gap-6">
+                                                            <div className="flex-1">
+                                                                <p className={`paragraph-text text-xl ${idx === 0 && pIdx === 0 ? 'drop-cap' : ''}`}>
+                                                                    <VocabHighlighter text={pText} vocabList={blk.vocabulary} />
+                                                                </p>
+                                                            </div>
+                                                            <button onClick={() => speak(pText)} className="mt-1 p-3 text-cocoa-200 hover:text-gold-500 hover:bg-gold-50 border border-transparent hover:border-gold-200 transition-all shrink-0 rounded-none shadow-sm bg-white/50"><Icon name="volume" /></button>
+                                                        </div>
+                                                        {showTranslation && paragraphsZh[pIdx] && (
+                                                            <div className="mt-4 mb-12 p-6 bg-white border-l-4 border-gold-400 text-base text-cocoa-800 shadow-sm animate-fade-in italic font-medium leading-relaxed">
+                                                                <span className="text-[10px] font-sans font-bold text-gold-600 block mb-2 uppercase tracking-widest opacity-70">Translation</span>
+                                                                {paragraphsZh[pIdx]}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </article>
+                                    );
+                                })}
+
+                                {/* 收集所有目前路徑下的題目並在文末統一顯示 */}
+                                {(() => {
+                                    const allQuestions = activePathBlocks
+                                        .filter(b => !b.isChoice) // 只取內容區塊
+                                        .reduce((acc, curr) => [...acc, ...(curr.questions || [])], []);
+                                    
+                                    return (
+                                        <QuizSection 
+                                            questions={allQuestions} 
+                                            pathKey={JSON.stringify(readerPath)} 
+                                        />
+                                    );
+                                })()}
+                            </div>
+
+                            <aside className="lg:w-1/3">
+                                <div className="sticky top-24">
+                                    <div className="bg-white shadow-2xl border-t-8 border-cocoa-900 flex flex-col">
+										<div className="bg-cocoa-900 p-6 mb-1 shadow-xl text-gold-400">
+											<div className="flex items-center gap-2 mb-6 border-b border-gold-900/50 pb-2">
+												<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2" fill="none"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+												<h3 className="font-sans font-bold uppercase tracking-widest text-sm">Voice Settings</h3>
+											</div>
+											
+											<div className="space-y-5">
+												<div>
+													<label className="block text-[10px] font-sans font-bold text-gold-600/80 mb-2 uppercase tracking-[0.2em]">Select Voice</label>
+													<select 
+														className="w-full bg-cocoa-800 border border-gold-900/50 p-2 text-xs text-white outline-none focus:border-gold-500 transition-all appearance-none"
+														style={{ backgroundImage: 'url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%23D97706%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22/%3E%3C/svg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 0.7rem top 50%', backgroundSize: '0.65rem auto' }}
+														value={voiceSettings.voiceIndex}
+														onChange={(e) => setVoiceSettings(prev => ({...prev, voiceIndex: parseInt(e.target.value)}))}
+													>
+														{availableVoices.map((v, i) => (
+															<option key={i} value={i} className="bg-cocoa-900 text-white">{v.name}</option>
+														))}
+													</select>
+												</div>
+
+												<div>
+													<div className="flex justify-between items-center mb-1">
+														<label className="text-[10px] font-sans font-bold text-gold-600/80 uppercase tracking-[0.2em]">Reading Speed</label>
+														<span className="text-gold-500 font-bold font-sans text-xs">{voiceSettings.rate}x</span>
+													</div>
+													<input 
+														type="range" min="0.5" max="1.5" step="0.05"
+														className="w-full h-1 bg-cocoa-800 rounded-lg appearance-none cursor-pointer accent-gold-500"
+														value={voiceSettings.rate}
+														onChange={(e) => setVoiceSettings(prev => ({...prev, rate: parseFloat(e.target.value)}))}
+													/>
+												</div>
+
+												<button 
+													onClick={() => playFullStory(activePathBlocks)}
+													className="w-full bg-gold-600 hover:bg-gold-500 text-cocoa-900 py-3 font-sans font-black flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg mt-2 text-sm uppercase tracking-widest"
+												>
+													<Icon name="play" /> PLAY FULL STORY
+												</button>
+											</div>
+										</div>
+                                        <div className="bg-cocoa-50 px-6 py-6 border-b border-cocoa-100">
+                                            <h3 className="font-sans font-bold text-2xl uppercase tracking-widest text-cocoa-900 flex items-center gap-2">
+                                                <Icon name="book" /> Word Bank
+                                            </h3>
+                                        </div>
+                                        <div className="hide-scrollbar">
+                                            {activePathBlocks.filter(b => !b.isChoice).map(b => (
+                                                <div key={b.id} className="border-b-4 border-cocoa-50 last:border-0">
+                                                    <div className="bg-gold-50/30 px-6 py-2 text-[10px] font-sans font-bold text-gold-600 uppercase tracking-widest italic">{b.choiceTitle}</div>
+                                                    {b.vocabulary.map((v, vIdx) => (
+                                                        <div key={vIdx} className="p-6 border-b border-cocoa-50 last:border-0 flex items-center justify-between hover:bg-gold-50/50 transition-colors group">
+                                                            <div>
+                                                                <div className="flex items-baseline gap-2 mb-1">
+                                                                    <span className="font-sans font-bold text-cocoa-900 text-lg tracking-wide group-hover:text-gold-600 transition-colors">{v.word}</span>
+                                                                    <span className="text-xs italic text-gold-600 font-serif">{v.pos}</span>
+                                                                </div>
+                                                                <p className="text-sm text-cocoa-700 leading-relaxed">{v.def}</p>
+                                                            </div>
+                                                            <button onClick={() => speak(v.word)} className="text-cocoa-200 hover:text-gold-500 hover:scale-110 transition-all p-2">
+                                                                <Icon name="play" />
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ))}
+                                            {activePathBlocks.every(b => (b.vocabulary || []).length === 0) && (
+                                                <div className="p-10 text-center text-cocoa-200 italic text-sm">No vocabulary added yet.</div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            </aside>
+                        </main>
+						{toast && (
+							<div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[9999] bg-cocoa-900 text-gold-400 px-6 py-3 border-b-4 border-gold-500 shadow-2xl font-sans font-bold uppercase tracking-widest text-sm pointer-events-none animate-bounce">
+								{toast}
+							</div>
+						)}
+                    </div>
+                );
+            }
+        };
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<MainApp />);
+    </script>
+
+</body>
+</html>
